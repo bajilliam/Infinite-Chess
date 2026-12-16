@@ -1143,7 +1143,8 @@
 
         function getMyCustomPiecesMap() {
             const customMap = {};
-            Object.values(pieceRegistry).forEach(p => {
+            const reg = window.pieceRegistry || {};
+            Object.values(reg).forEach(p => {
                 if (!p.isBuiltin) customMap[p.id] = p;
             });
             return customMap;
@@ -1178,11 +1179,27 @@
             return b;
         }
 
+        function parseDraftRanks(rawRanks, fallbackFn) {
+            if (!rawRanks) return fallbackFn();
+            if (typeof rawRanks === 'string') {
+                try {
+                    const parsed = JSON.parse(rawRanks);
+                    if (Array.isArray(parsed) && parsed.length === 2) return parsed;
+                } catch (e) {
+                    console.warn('Failed to parse draft ranks:', e);
+                }
+                return fallbackFn();
+            }
+            if (Array.isArray(rawRanks) && rawRanks.length === 2) return rawRanks;
+            return fallbackFn();
+        }
+
         function syncRoomCustomPiecesIntoRegistry(data) {
+            if (!window.pieceRegistry) window.pieceRegistry = {};
             const combined = { ...(data.whiteCustomPieces || {}), ...(data.blackCustomPieces || {}) };
             Object.values(combined).forEach(cp => {
-                if (cp && cp.id && !pieceRegistry[cp.id]) {
-                    pieceRegistry[cp.id] = { ...cp, isBuiltin: false };
+                if (cp && cp.id && !window.pieceRegistry[cp.id]) {
+                    window.pieceRegistry[cp.id] = { ...cp, isBuiltin: false };
                 }
             });
         }
@@ -1218,8 +1235,8 @@
                 blackPlayerName: hostColor === 'black' ? hostName : 'Black Player',
                 whiteCustomPieces: whiteRoster,
                 blackCustomPieces: blackRoster,
-                whiteDraftRanks: whiteRanks,
-                blackDraftRanks: blackRanks,
+                whiteDraftRanks: JSON.stringify(whiteRanks),
+                blackDraftRanks: JSON.stringify(blackRanks),
                 whiteReady: false,
                 blackReady: false,
                 draftBudget,
@@ -1381,8 +1398,8 @@
                 ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                 : 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40';
 
-            const wRanks = data.whiteDraftRanks || getStandardWhiteRanks();
-            const bRanks = data.blackDraftRanks || getStandardBlackRanks();
+            const wRanks = parseDraftRanks(data.whiteDraftRanks, getStandardWhiteRanks);
+            const bRanks = parseDraftRanks(data.blackDraftRanks, getStandardBlackRanks);
             const wStats = evaluateDraftSideStats(wRanks, data);
             const bStats = evaluateDraftSideStats(bRanks, data);
 
@@ -1530,13 +1547,13 @@
 
             const newValue = onlineState.draftEraser ? null : onlineState.draftBrush;
             if (onlineState.myColor === 'white') {
-                const updated = (data.whiteDraftRanks || getStandardWhiteRanks()).map(row => [...row]);
+                const updated = parseDraftRanks(data.whiteDraftRanks, getStandardWhiteRanks).map(row => [...row]);
                 updated[r - 6][c] = newValue;
-                await updateDoc(getRoomDocRef(onlineState.roomCode), { whiteDraftRanks: updated });
+                await updateDoc(getRoomDocRef(onlineState.roomCode), { whiteDraftRanks: JSON.stringify(updated) });
             } else {
-                const updated = (data.blackDraftRanks || getStandardBlackRanks()).map(row => [...row]);
+                const updated = parseDraftRanks(data.blackDraftRanks, getStandardBlackRanks).map(row => [...row]);
                 updated[r][c] = newValue;
-                await updateDoc(getRoomDocRef(onlineState.roomCode), { blackDraftRanks: updated });
+                await updateDoc(getRoomDocRef(onlineState.roomCode), { blackDraftRanks: JSON.stringify(updated) });
             }
         }
 
@@ -1545,12 +1562,12 @@
             if (!data || !onlineState.roomCode) return;
             if (onlineState.myColor === 'white') {
                 await updateDoc(getRoomDocRef(onlineState.roomCode), {
-                    whiteDraftRanks: getStandardWhiteRanks(),
+                    whiteDraftRanks: JSON.stringify(getStandardWhiteRanks()),
                     whiteReady: false
                 });
             } else {
                 await updateDoc(getRoomDocRef(onlineState.roomCode), {
-                    blackDraftRanks: getStandardBlackRanks(),
+                    blackDraftRanks: JSON.stringify(getStandardBlackRanks()),
                     blackReady: false
                 });
             }
@@ -1566,8 +1583,8 @@
 
             if (!currentlyReady) {
                 const myRanks = isWhite
-                    ? (data.whiteDraftRanks || getStandardWhiteRanks())
-                    : (data.blackDraftRanks || getStandardBlackRanks());
+                    ? parseDraftRanks(data.whiteDraftRanks, getStandardWhiteRanks)
+                    : parseDraftRanks(data.blackDraftRanks, getStandardBlackRanks);
                 const stats = evaluateDraftSideStats(myRanks, data);
                 if (!stats.validRoyal) {
                     showToast('Your army must have exactly 1 Royal piece before locking in!', 'error');
@@ -1586,8 +1603,8 @@
             const updates = isWhite ? { whiteReady: nextReady } : { blackReady: nextReady };
 
             if (nextWhiteReady && nextBlackReady) {
-                const wRanks = data.whiteDraftRanks || getStandardWhiteRanks();
-                const bRanks = data.blackDraftRanks || getStandardBlackRanks();
+                const wRanks = parseDraftRanks(data.whiteDraftRanks, getStandardWhiteRanks);
+                const bRanks = parseDraftRanks(data.blackDraftRanks, getStandardBlackRanks);
                 updates.status = 'playing';
                 updates.turn = 'white';
                 updates.boardState = JSON.stringify(buildInitialBoardFromRanks(wRanks, bRanks));
@@ -1794,6 +1811,7 @@
         };
 
         let pieceRegistry = { ...builtinPieces };
+        window.pieceRegistry = pieceRegistry;
 
         function loadSavedPieces() {
             try {
@@ -1808,6 +1826,7 @@
             } catch (e) {
                 pieceRegistry = { ...builtinPieces, ...starterCustomPieces };
             }
+            window.pieceRegistry = pieceRegistry;
         }
 
         function persistCustomPieces() {
