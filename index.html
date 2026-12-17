@@ -141,6 +141,34 @@
             border-color: rgba(220, 38, 38, 0.9);
         }
 
+        /* Opponent Move Preview Indicators */
+        .preview-dot {
+            width: 28%;
+            height: 28%;
+            border-radius: 50%;
+            background-color: rgba(56, 189, 248, 0.45);
+            border: 1.5px solid rgba(14, 165, 233, 0.85);
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .preview-capture-ring {
+            position: absolute;
+            inset: 8%;
+            border-radius: 50%;
+            border: 3.5px dashed rgba(56, 189, 248, 0.9);
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        /* Prevent icon shifting in setup/draft palettes */
+        #setup-palette button,
+        #draft-palette-white button,
+        #draft-palette-black button {
+            min-height: 76px;
+            contain: layout;
+        }
+
         /* Piece Visual Styling */
         .piece-render {
             width: 82%;
@@ -1844,6 +1872,8 @@
         let turn = 'white';
         let selectedSq = null;
         let legalMovesForSelected = [];
+        let previewSq = null;
+        let previewMovesForSelected = [];
         let lastMove = null;
         let moveHistory = [];
         let undoStack = [];
@@ -2155,8 +2185,8 @@
 
         function rateMoveQuality(moverColor, prevEval, newEval, capturedPiece, gaveCheck) {
             const swing = moverColor === 'white' ? (newEval - prevEval) : (prevEval - newEval);
-            if (gaveCheck && swing >= 3) {
-                return { symbol: '!!', label: 'Brilliant!', reason: 'Devastating check winning material!', badgeBg: 'bg-cyan-400 text-slate-950', bannerClass: 'bg-cyan-950/60 border-cyan-500/40 text-cyan-200' };
+            if ((gaveCheck && swing >= 5) || swing >= 6) {
+                return { symbol: '!!', label: 'Brilliant!', reason: 'Extraordinary tactical breakthrough!', badgeBg: 'bg-cyan-400 text-slate-950', bannerClass: 'bg-cyan-950/60 border-cyan-500/40 text-cyan-200' };
             }
             if (swing >= 3) {
                 return { symbol: '!', label: 'Great Move', reason: 'Gained significant material advantage', badgeBg: 'bg-sky-400 text-slate-950', bannerClass: 'bg-sky-950/60 border-sky-500/40 text-sky-200' };
@@ -2169,6 +2199,9 @@
             }
             if (swing <= -2) {
                 return { symbol: '?', label: 'Mistake', reason: 'Dropped material advantage', badgeBg: 'bg-amber-500 text-slate-950', bannerClass: 'bg-amber-950/60 border-amber-500/40 text-amber-200' };
+            }
+            if (swing <= -1) {
+                return { symbol: '?!', label: 'Inaccuracy', reason: 'Slightly weakens your position', badgeBg: 'bg-yellow-400 text-slate-950', bannerClass: 'bg-yellow-950/60 border-yellow-500/40 text-yellow-200' };
             }
             return { symbol: '✓', label: 'Good', reason: 'Solid positional development', badgeBg: 'bg-slate-300 text-slate-950', bannerClass: 'bg-slate-800/80 border-slate-700 text-slate-200' };
         }
@@ -2190,6 +2223,9 @@
 
                     if (selectedSq && selectedSq.r === r && selectedSq.c === c) {
                         sq.classList.add('sq-selected');
+                    }
+                    if (previewSq && previewSq.r === r && previewSq.c === c) {
+                        sq.style.boxShadow = 'inset 0 0 0 3px rgba(56, 189, 248, 0.9)';
                     }
                     if (lastMove && ((lastMove.fromR === r && lastMove.fromC === c) || (lastMove.toR === r && lastMove.toC === c))) {
                         sq.classList.add('sq-last-move');
@@ -2224,6 +2260,13 @@
                         sq.appendChild(indicator);
                     }
 
+                    const previewMove = !targetMove && previewMovesForSelected.find(m => m.toR === r && m.toC === c);
+                    if (previewMove) {
+                        const indicator = document.createElement('div');
+                        indicator.className = previewMove.isCapture ? 'preview-capture-ring' : 'preview-dot';
+                        sq.appendChild(indicator);
+                    }
+
                     sq.onmouseenter = () => {
                         if (cell) updateInspector(cell.type, cell.color);
                     };
@@ -2245,26 +2288,49 @@
         function handleArenaSquareClick(r, c) {
             if (gameOver) return;
 
-            if (window.onlineState?.active && turn !== window.onlineState.myColor) {
-                showToast(`It is ${window.onlineState.opponentName}'s turn!`, 'warning');
-                return;
-            }
-
             const clickedCell = board[r][c];
             if (clickedCell) updateInspector(clickedCell.type, clickedCell.color);
 
             const chosenMove = legalMovesForSelected.find(m => m.toR === r && m.toC === c);
             if (selectedSq && chosenMove) {
+                if (window.onlineState?.active && turn !== window.onlineState.myColor) {
+                    showToast(`It is ${window.onlineState.opponentName}'s turn!`, 'warning');
+                    return;
+                }
+                previewSq = null;
+                previewMovesForSelected = [];
                 executeMove(selectedSq.r, selectedSq.c, r, c);
                 return;
             }
 
             if (clickedCell && clickedCell.color === turn) {
-                selectedSq = { r, c };
-                legalMovesForSelected = getLegalMovesForSquare(r, c, board);
+                if (window.onlineState?.active && turn !== window.onlineState.myColor) {
+                    previewSq = { r, c };
+                    previewMovesForSelected = getPseudoLegalMovesForPiece(r, c, board);
+                    selectedSq = null;
+                    legalMovesForSelected = [];
+                } else {
+                    selectedSq = { r, c };
+                    legalMovesForSelected = getLegalMovesForSquare(r, c, board);
+                    previewSq = null;
+                    previewMovesForSelected = [];
+                }
+            } else if (clickedCell && clickedCell.color !== turn) {
+                // Preview opponent piece movement
+                if (previewSq && previewSq.r === r && previewSq.c === c) {
+                    previewSq = null;
+                    previewMovesForSelected = [];
+                } else {
+                    previewSq = { r, c };
+                    previewMovesForSelected = getPseudoLegalMovesForPiece(r, c, board);
+                }
+                selectedSq = null;
+                legalMovesForSelected = [];
             } else {
                 selectedSq = null;
                 legalMovesForSelected = [];
+                previewSq = null;
+                previewMovesForSelected = [];
             }
             renderArenaBoard();
         }
